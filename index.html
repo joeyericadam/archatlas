@@ -977,6 +977,240 @@ const Models=(()=>{
  const stone=0xf2e2c7,shadow=0xbba58b,marble=0xffefd5,gold=0xf5b442,bright=0xffd578,red=0xbd3521,deep=0x7d1e15,wood=0x923c20,teal=0x116158,blue=0x164463,green=0x208075;
  // Work in the roof's curved (across, uphill) coordinates. Every unit has a
  // raised toe, a thinner head under the next course, and a return at its lip.
+// A closed shell for every Chinese ceramic, including hidden head laps.
+ // d is measured in exposed courses. The end courses are cut at the ridge.
+ function ceramic(p,u,du,row,rows,cap,fine,bucket,col,kind,member){
+  const length=min(rows-row,cap?1.18:2.5);
+  const lines=fine&&length>2?[0,1,2,length]:length>1&&(fine||!cap)?[0,1,length]:[0,length];
+  const n=cap?(fine?10:4):(fine?6:2);
+  const pos=bucket.p,normal=bucket.n,color=bucket.c,surface=bucket.surface,ix=bucket.ix;
+  const first=ix.length,start=pos.length/3;
+  const top=[],inner=[];
+  const emit=(v,N,f,layer,x=0,d=0)=>{
+   const j=pos.length/3;
+   pos.push(...v);normal.push(N.x,N.y,N.z);color.push(f*col.r,f*col.g,f*col.b);
+   surface.push(kind,layer,x,d);return j
+  };
+  const A=new V(),B=new V(),N=new V();
+  const vec=(i,j)=>A.fromArray(pos,i*3).sub(B.fromArray(pos,j*3));
+  const layer=cap?4:3;
+  for(const d of lines){
+   const r=[],q=[],t=(row+d)/rows;
+   // The reduced head of a roll seats inside the next bell. The narrower
+   // exposed end of a pan opens uphill. No adjacent pan sidewalls coincide.
+   const width=du*(cap?.222*(d>1?(fine?.84:.961):1):.455+.044*d/2.5);
+   for(let k=0;k<=n;k++){
+    const unit=k/n,alpha=(unit-.5)*PI;
+    const X=cap?sin(alpha):2*unit-1;
+    const outer=p(u+width*X,t);
+    const inside=p(u+width*X*(cap?.838:1),t);
+    const arch=cap?.097*cos(alpha):.052*X*X;
+    const offset=cap?.125-.044*d:.065-.027*d;
+    outer[1]+=offset+arch;inside[1]+=offset+arch-(cap?.013+.026*cos(alpha):.026);
+    const sy=row===rows-1?.78*d:d;
+    N.set(0,1,0);r.push(emit(outer,N,1-.12*min(d,1),layer,unit,sy));
+    // A distant shell keeps its curved soffit with fewer hidden vertices.
+    // Taper the last hidden pan edge and share it between both sides.
+    const thin=!fine&&d===length&&(cap?(k===0||k===n):length>1);
+    N.negate();q.push(thin?r.at(-1):!fine&&cap&&k%2?-1:emit(inside,N,.56,5))
+   }
+   top.push(r);inner.push(q)
+  }
+  let flip;
+  for(let l=0;l<top.length;l++)for(let k=0;k<=n;k++){
+   const here=top[l],a=here[min(n,k+1)],b=here[max(k-1,0)];
+   N.copy(vec(a,b));
+   N.cross(vec(top[min(top.length-1,l+1)][k],top[max(0,l-1)][k])).normalize();
+   if(flip===undefined)flip=N.y<0;
+   if(flip)N.negate();
+   if(N.lengthSq()<.5)N.set(0,1,0);
+   N.toArray(normal,here[k]*3);if(inner[l][k]>=0&&inner[l][k]!==here[k])N.negate().toArray(normal,inner[l][k]*3)
+  }
+  function quad(a,b,c,d){if(flip)ix.push(a,c,b,a,d,c);else ix.push(a,b,c,a,c,d)}
+  function edge(a,b,c,d){
+   N.copy(vec(b,a));N.cross(vec(d,a)).normalize();if(flip)N.negate();
+   if(N.lengthSq()<.5)N.set(0,-1,0);
+   const index=pos.length/3;
+   for(const i of [a,b,c,d])emit([pos[3*i],pos[3*i+1],pos[3*i+2]],N,(i-start)%2?.53:.91,5);
+   quad(index,index+1,index+2,index+3)
+  }
+  const last=top.length-1;
+  if(!fine){
+   const triangle=(a,b,c)=>flip?ix.push(a,c,b):ix.push(a,b,c);
+   const stride=cap?2:1;
+   for(let j=0;j<last;j++){
+    const a=top[j],b=top[j+1],c=inner[j],d=inner[j+1];
+    for(let k=0;k<n;k++)quad(a[k],a[k+1],b[k+1],b[k]);
+    for(let k=0;k<n;k+=stride)quad(c[k],d[k],d[k+stride],c[k+stride]);
+    if(b[0]===d[0]){
+     triangle(a[0],b[0],c[0]);triangle(a[n],c[n],b[n])
+    }else{
+     quad(a[0],b[0],d[0],c[0]);quad(a[n],c[n],d[n],b[n])
+    }
+   }
+   for(const row of [0,last]){
+    const a=top[row],b=inner[row];if(!cap&&a[0]===b[0])continue;
+    const f=(i,j,k)=>{
+     if(i===j||j===k||k===i)return;
+     if(row){triangle(i,k,j);return}
+     // Bake a separate toe normal so vertical returns never interpolate
+     // between opposite top and bottom normals (bright pinholes on grazing views).
+     N.copy(vec(j,i));N.cross(vec(k,i)).normalize();if(flip)N.negate();
+     const p=pos.length/3;
+     for(const v of [i,j,k])emit([pos[v*3],pos[v*3+1],pos[v*3+2]],N,.66,5);
+     triangle(p,p+1,p+2)
+    };
+    for(let k=0;k<n;k+=stride){
+     if(cap){
+      f(a[k],b[k],a[k+1]);f(a[k+1],b[k],b[k+2]);f(a[k+1],b[k+2],a[k+2])
+     }else{
+      f(a[k],b[k],b[k+1]);f(a[k],b[k+1],a[k+1])
+     }
+    }
+   }
+   bucket.spans.push({unit:member,first,length:ix.length-first,vertex:start,vertices:pos.length/3-start});
+   return
+  }
+  for(let k=0;k<n;k++){
+   edge(top[0][k],inner[0][k],inner[0][k+1],top[0][k+1]);
+   edge(top[last][k],top[last][k+1],inner[last][k+1],inner[last][k])
+  }
+  for(let j=0;j<last;j++){
+   const a=top[j],b=top[j+1],c=inner[j],d=inner[j+1];
+   for(let k=0;k<n;k++){
+    quad(a[k],a[k+1],b[k+1],b[k]);quad(c[k],d[k],d[k+1],c[k+1])
+   }
+   edge(a[0],b[0],d[0],c[0]);edge(a[n],c[n],d[n],b[n])
+  }
+  bucket.spans.push({unit:member,first,length:ix.length-first,vertex:start,vertices:pos.length/3-start})
+ }
+
+// Molded eaves. Each end piece shares the installation and fracture unit
+ // of its parent tile. +Z faces outwards. The ornament store holds templates only.
+ const molds=new Map();
+ function profileShape(key,make){
+  if(molds.has(key))return molds.get(key);
+  const points=[],indices=[];
+  function v(x,y,z){points.push(x,y,z);return points.length/3-1}
+  function tri(a,b,c){indices.push(a,b,c)}
+  function quad(a,b,c,d){tri(a,b,c);tri(a,c,d)}
+  function fan(c,ring,back=false){
+   for(let i=0;i<ring.length;i++){
+    let a=ring[i],b=ring[(i+1)%ring.length];if(back)tri(c,b,a);else tri(c,a,b)
+   }
+  }
+  function link(a,b){for(let i=0;i<a.length;i++){const j=(i+1)%a.length;quad(a[i],a[j],b[j],b[i])}}
+  // A shallow relief with a central raised arris, cast onto a solid backing.
+  function ridge(path,z,rise){
+   let last;
+   for(let i=0;i<path.length;i++){
+    let [x,y,r]=path[i],a=path[max(0,i-1)],b=path[min(path.length-1,i+1)];
+    const d=Math.atan2(b[1]-a[1],b[0]-a[0]),dx=sin(d)*r,dy=-cos(d)*r;
+    const row=[v(x+dx,y+dy,z),v(x,y,z+rise),v(x-dx,y-dy,z)];
+    if(last)for(let q=0;q<2;q++)quad(last[q],row[q],row[q+1],last[q+1]);
+    last=row
+   }
+  }
+  make({v,tri,quad,fan,link,ridge});
+  const g=new T.BufferGeometry();
+  g.setAttribute('position',new T.Float32BufferAttribute(points,3));g.setIndex(indices);g.computeVertexNormals();
+  molds.set(key,g);return g
+ }
+ function tileEnd(origin,scale,side,s,cap,jin,gr,detail,base){
+  const [x,y,z]=origin;
+  const faceDir=new T.Quaternion().setFromAxisAngle(up,side?s*PI/2:s>0?0:PI);
+  const show=(g,h,c,w=1,d=1,l=1)=>draw(g,x,y+h,z,w,d,l,c,faceDir);
+  if(gr){
+   // Pentelic marble palmette antefix. The thirteen leaves fan up from
+   // paired volutes and a short plinth on the long flanks (Acropolis 3392).
+   const palm=profileShape('anthemion',({v,tri,quad,fan,link})=>{
+    const a=[],b=[];
+    for(let k=0;k<=26;k++){
+     let t=1.15-k*2.3/26,r=k%2?1:.844;
+     const xx=.103*sin(t)*r,yy=.056+.224*cos(t)*r;
+     if([0,6,13,20,26].includes(k))a.push(v(xx*.91,yy*.93,-.027));b.push(v(xx,yy,.026))
+    }
+    for(let i of [-1,1]){a.push(v(.084*i,.014,-.027));b.push(v(.084*i,.014,.026))}
+    const top=v(0,.078,.049),back=v(0,.078,-.027);
+    fan(top,b);fan(back,a,true);
+    // Step along the leaf outline, stitching it to a flat, seven-point rear face.
+    const at=[0,6,13,20,26,27,28,29];
+    for(let i=0;i<a.length;i++){
+     const h=a[i],j=a[(i+1)%a.length],m=Math.floor((at[i]+at[i+1])/2);
+     for(let k=at[i];k<at[i+1];k++)tri(k<m?h:j,b[(k+1)%b.length],b[k]);
+     tri(h,j,b[m])
+    }
+   });
+   show(palm,.061,marble);
+   const foot=profileShape('scrolls',({ridge})=>{
+    for(const h of sides)ridge([[.009*h,.074,.01],[.049*h,.11,.017],[.067*h,.064,.011],[.035*h,.073,.004]],.029,.018);
+    ridge([[-.088,.034,.013],[.088,.034,.013]],.023,.018)
+   });
+   show(foot,.061,0xf2d5a9);return
+  }
+  const bright=jin?0xf1bc54:0xffbb3f;
+  if(!cap){
+   // Project the hanging lip in front of the fascia. Each drip belongs to
+   // a pan tile, halfway between adjacent circular roll ends.
+   const drip=profileShape('pendant',({v,fan,link})=>{
+    const outline=[[.408,.099],[0,.063],[-.408,.099],[-.364,.016],[-.249,-.015],[-.113,-.047],[0,-.119],[.113,-.047],[.249,-.015],[.364,.016]];
+    const a=outline.map(([x,y])=>v(x,y,-.005)),b=outline.map(([x,y])=>v(x,y,.069-y*.102));
+    link(a,b);fan(v(0,.014,.06757),b);fan(v(0,.014,-.005),a,true)
+   });
+   show(drip,0,jin?0x248677:0xdb820e,scale);
+   if(detail){
+    const relief=profileShape('clouds',({ridge})=>{
+     for(const s of sides){
+      ridge([[0,-.093,.003],[s*.034,-.038,.008],[s*.075,-.014,.007],[s*.111,.003,.007],[s*.116,.032,.003]],.071,.012);
+      ridge([[0,-.047,.002],[.042*s,-.004,.009],[.068*s,.003,.008],[.066*s,.028,.008],[.041*s,.032,.007],[.032*s,.017,.004]],.069,.011);
+     }
+    });
+    show(relief,0,bright,scale/.354)
+   }
+   return
+  }
+  const disc=profileShape(detail?'goutouNear':'goutou',({v,link,fan})=>{
+   const count=detail?26:10;
+   const rim=(r,z)=>Array.from({length:count},(_,i)=>v(r*cos(2*PI*i/count),r*sin(2*PI*i/count),z));
+   const rows=(detail?[[.099,-.019],[.107,.066],[.103,.082],[.087,.088],[.079,.074]]:[[.098,-.012],[.105,.08],[.077,.067]]).map(r=>rim(...r));
+   for(let i=1;i<rows.length;i++)link(rows[i-1],rows[i]);
+   fan(v(0,0,detail?.074:.072),rows.at(-1));fan(v(0,0,-.019),rows[0],true)
+  });
+  const factor=min(1,scale/.283);
+  show(disc,.119,base,factor,1);
+  if(detail){
+   // Curled relief, intentionally simplified at game scale. Distinct
+   // floral motif on the contrasting border of the Jinci roof.
+   const boss=profileShape(jin?'lotus':'coil',({ridge})=>{
+    if(jin){for(let j=0;j<8;j++){
+     const a=PI*j/4;
+     ridge([[.012*cos(a),.012*sin(a),.004],[.041*cos(a),.041*sin(a),.013],[.067*cos(a),.067*sin(a),.002]],.073,.014)
+    }}else{
+     ridge([[-.024,.022,.009],[-.049,.015,.013],[-.055,-.014,.013],[-.034,-.044,.012],[0,-.056,.012],[.035,-.044,.012],[.056,-.015,.011],[.057,.019,.011],[.038,.042,.01],[.009,.056,.009],[-.022,.049,.008],[-.047,.06,.001]],.073,.014);
+     ridge([[-.026,.014,.013],[-.006,.029,.019],[.018,.012,.015],[.004,-.013,.013],[-.022,-.016,.008],[-.009,-.031,.002]],.074,.02);
+     for(const k of sides)ridge([[-.017,.017,.008],[k*.024,.032,.006],[k*.028,.058,.002]],.074,.016);
+     ridge([[.031,-.045,.003],[.023,-.015,.005],[.041,.004,.002]],.074,.016)
+    }
+   });
+   show(boss,.119,bright,factor)
+  }
+ }
+ // Layered hip ridge. The bedding continues down to the cut roof tiles.
+ // The rounded crest follows the original curve supporting the procession.
+ function hipCourse(a,b,r,body,rim){
+  const dx=b[0]-a[0],dz=b[2]-a[2],length=Math.hypot(dx,dz),nx=-dz/length,nz=dx/length;
+  function course(width,low,high,c){
+   const pt=(p,k,h)=>[p[0]+k*nx*width,p[1]+h*r,p[2]+k*nz*width];
+   const l=[pt(a,-1,low),pt(a,-1,high),pt(a,1,high),pt(a,1,low)];
+   const h=[pt(b,-1,low),pt(b,-1,high),pt(b,1,high),pt(b,1,low)];
+   for(let i=0;i<4;i++){let j=(i+1)%4;face(l[i],l[j],h[j],h[i],c)}
+   face(...l,c);face(...h.reverse(),c)
+  }
+  course(r*1.07,-1.44,-.72,body);course(r*1.11,-.72,-.49,rim);
+  course(r*.88,-.49,.38,body);course(r*1.01,.38,.56,rim);
+  beam([a[0],a[1]+r*.48,a[2]],[b[0],b[1]+r*.48,b[2]],r*.52,body)
+ }
+
  function cover(p,cols,rows,zone,front,upper,side,s){
   const gr=region==='par',jin=region==='jin',du=2/cols;
   const count=gr?4:6;
@@ -987,7 +1221,7 @@ const Models=(()=>{
    const starter=front&&!upper&&Math.abs(center)<2.1&&row<3;
    const index=starter?-10000+row*32+cap*12+center:
      zone*100000+row*300+cap*110+(row%2?cols-i:i);
-   const lap = gr ? .21 : (cap ? .18 : .32);
+   const lap = gr ? .21 : (cap ? .18 : 1.5);
    const t0 = row * step, t1 = min(1,(row+1+lap)*step);
    const toe = gr ? .035 : .043;
    const origin=p(u,t0),to=p(u,t1);
@@ -1002,7 +1236,16 @@ const Models=(()=>{
    const bucket=batch(origin[0],origin[2],true),first=bucket.ix.length;
    // Keep the close-up patch in the same buffers and installation order as the roof.
    const split=!gr && front && !upper && abs(center)<=8 && row<6 && row<rows-1;
-   const steps=split?(cap?10:6):(cap?count:4),width=du*(cap?(gr?.18:.222):.506);
+    if(!gr){
+     ceramic(p,u,du,row,rows,cap,split,bucket,col,kind,member);
+     if(!row&&side!==2){
+      const px=p(u+du,0);
+      const pitch=Math.hypot(px[0]-origin[0],px[2]-origin[2]);
+      tileEnd(origin,pitch,side,s,cap,jin,false,split,base)
+     }
+     continue
+    }
+    const steps=split?(cap?10:6):(cap?count:4),width=du*(cap?(gr?.18:.222):.506);
    const across=k=>cap&&!gr ? sin(PI*(k/steps-.5)) : 2*k/steps-1;
    const h=cap?(gr?.076:.060):0;
    const rib=x=>cap?(gr?.044*(1-abs(x)):.097*Math.sqrt(max(0,1-x*x))):(gr?.023*abs(x)**5:.052*x*x);
@@ -1111,14 +1354,7 @@ const Models=(()=>{
      if(row===rows-1)quad(start+1,e+1,d+3,d+1,reverse);
    }
    bucket.spans.push({unit:member,first,length:bucket.ix.length-first,vertex:start,vertices:bucket.p.length/3-start});
-   if(cap&&row===0&&side!==2){
-    const [x,y,z]=origin,rad=gr?.085:.092;
-    const outward=gr?[s,0,0]:side?[s,0,0]:[0,0,s];
-    const tip=k=>[x+k*outward[0],y+.102,z+k*outward[2]];
-    beam(tip(-.028),tip(.024),rad,base);
-    beam(tip(.024),tip(.036),rad*.76,gr?stone:jin?0x197567:0xb96105);
-    ball(...tip(.041),rad*.39,rad*.39,rad*.39,gr?marble:0xffc448)
-   }
+    if(cap&&row===0&&side!==2)decoration(()=>tileEnd(origin,0,side,s,1,false,true,false,base),3)
   }
  }
 // Parametric miniatures. A carving is generated in its own frame, then merged
@@ -1833,7 +2069,7 @@ function pediment(s,end){
        if((i===0||i===num)&&side!==1){
         part=9;tag(run+j/10,'砌筑斜脊');
         const endHip=side===2&&!jin,dr=endHip?(gate?.091:.108):.124,dh=endHip?(gate?.142:.167):.187;
-        a[1]+=dh;b[1]+=dh;beam(a,b,dr,ridge);
+        a[1]+=dh;b[1]+=dh;hipCourse(a,b,dr,ridge,trim);
         if(j===4&&side===0&&!jin)procession(p,u,tai?10:9,hip?'tai':id==='tai'?'bao':id,run+1);
         if(j===1&&side===0&&jin){
          const [e,l]=sculpt(a[0],a[1],a[2],s>0?0:PI);
@@ -1867,6 +2103,18 @@ function pediment(s,end){
      tag(1800,'合拢正脊');if(s===1){if(jin){box(0,peak+.07,0,sx*2+.18,.26,.22,ridge);box(0,peak+.232,0,sx*2+.26,.091,.32,trim)}
      else palaceRidge(sx,peak,id)}tag(1900+s,"安正吻");
      if(jin)chiwen(sx,peak,s,jin,tai);else palaceKiss(sx,peak,s,id)
+    }
+   }
+   if(!upper){
+    // The four skirt pitches abut the upper wall under a continuous flashing ridge.
+    part=9;
+    const h=y0+rise;
+    for(let s of sides){
+     tag(1680+s,'砌筑斜脊');
+     for(const [w,d,y,col] of [[.21,.119,.079,ridge],[.23,.036,.154,trim],[.145,.063,.2,ridge]]){
+      box(0,h+y,s*(B+.107),2*A+.42,d,w,col);
+      box(s*(A+.107),h+y,0,w,d,2*B+.42,col)
+     }
     }
    }
    if(hip){
@@ -2043,7 +2291,7 @@ const Workshop=(()=>{
  };
  function create(key,cpu){
   const greek=key==='par',plan=plans[greek?'gr':'cn'],root=new T.Group();
-  const station=[greek?9.55:5.34,0,greek?3.35:key==='jin'?8.02:key==='gate'?6.55:7.34],angle=greek?PI/2:0;
+  const station=[greek?9.55:5.52,0,greek?3.35:key==='jin'?8.58:key==='gate'?6.67:7.66],angle=greek?PI/2:0;
   const work=new V(...station),pools={},up=new V(0,1,0),mat4=new T.Matrix4(),quat=new Q(),scale=new V(),pos=new V(),axis=new V(),tmp=new V(),color=new T.Color();
   const shade=new T.MeshPhongMaterial({color:0xffffff,shininess:21,specular:0x352d25});
   const metallic=new T.MeshPhongMaterial({color:0xffffff,shininess:82,specular:0xb48a49});
@@ -2054,8 +2302,19 @@ const Workshop=(()=>{
    item.instanceMatrix.setUsage(T.DynamicDrawUsage);root.add(item);pools[id]=item;
   }
   batch('b',new T.BoxGeometry(),360);
-  batch('s',new T.SphereGeometry(1,cpu?6:10,cpu?4:7),270);
-  batch('c',new T.CylinderGeometry(1,1,1,10),400);
+  batch('s',new T.SphereGeometry(1,cpu?8:14,cpu?6:10),430);
+  const shell=new T.Shape(),n=greek?2:14;
+  for(let i=0;i<=n;i++){
+   const angle=PI*i/n;
+   if(!i)shell.moveTo(.115,0);else shell.lineTo(.115*cos(angle),.105*sin(angle))
+  }
+  for(let i=n;i>=0;i--){const a=PI*i/n;shell.lineTo(.094*cos(a),.084*sin(a))}
+  shell.closePath();
+  let sample=new T.ExtrudeGeometry(shell,{depth:.36,bevelEnabled:false}).translate(0,0,-.18);
+  // Non-indexed extrusions must also render in the depth-buffer fallback.
+  sample.setIndex(Array.from({length:sample.attributes.position.count},(_,i)=>i));
+  batch('sample',sample,24,metallic);
+  batch('c',new T.CylinderGeometry(1,1,1,10),650);
   batch('v',new T.CylinderGeometry(.65,1,1,10),160);
   batch('g',new T.CylinderGeometry(1,1,1,10),190,metallic);
   batch('cap',new T.CylinderGeometry(.13,1,1,14),34);
@@ -2084,76 +2343,140 @@ const Workshop=(()=>{
   }
   const lerp=(a,b,v)=>a.map((n,i)=>n+(b[i]-n)*v);
   const plus=(p,x,y,z)=>[p[0]+x,p[1]+y,p[2]+z];
-  // Analytic two-link joints bend towards the pole vector, keeping hands on tools.
-  function joint(a,b,len,pole){
-   const u=new V(...b).sub(tmp.set(...a)),h=u.length()*.5;
-   u.normalize();const v=new V(...pole);v.addScaledVector(u,-v.dot(u)).normalize();
-   return u.multiplyScalar(h).addScaledVector(v,sqrt(max(.0007,len*len-h*h))).add(tmp.set(...a)).toArray()
+// The figure looks along +Z. Its anatomical right is -X, irrespective of camera azimuth.
+  const diff=(a,b)=>a.map((n,i)=>n-b[i]),unit=a=>new V(...a).normalize().toArray();
+  const step=(a,b,u)=>a.map((n,i)=>n+u*b[i]),cross=(a,b)=>new V(...a).cross(new V(...b)).toArray();
+  const dot=(a,b)=>a.reduce((n,x,i)=>n+x*b[i],0);
+  const grip=(p,axis,r=.018,back)=>({p,axis:unit(axis),r,back});
+  const palm=(p,pose='rest')=>({p,pose});
+  const shift=(g,x,y,z)=>({...g,p:plus(g.p,x,y,z)});
+  const frame=(x,y,z)=>new Q().setFromRotationMatrix(new T.Matrix4().makeBasis(new V(...x),new V(...y),new V(...z)));
+  function bend(a,b,l1,l2,guide){
+   const delta=diff(b,a),dis=Math.hypot(...delta),u=unit(delta),d=min(l1+l2-.00001,max(abs(l1-l2)+.00001,dis));
+   const x=(l1*l1-l2*l2+d*d)/(2*d);
+   const pole=unit(step(guide,u,-dot(guide,u)));
+   return step(step(a,u,x),pole,sqrt(max(0,l1*l1-x*x)))
+  }
+  function handMesh(g,wrist,side,c,fine){
+   const P=g.p;
+   const finger=(points,r)=>{
+    for(let i=1;i<points.length;i++){
+     rod(points[i-1],points[i],r,c);
+     bulb(...points[i],r,r,r,c)
+    }
+   };
+   if(g.pose){
+    // Resting hands lie flat. Carrying hands face inward with fingers tucked below the edges.
+    if(g.pose==='cup'){
+     bulb(...P,.023,.042,.051,c);
+     if(fine){
+      for(let i=0;i<4;i++){
+       const p=plus(P,0,-.014,(1.5-i)*.022);
+       finger([p,plus(p,-side*.011,-.016,0),plus(p,-side*.043,-.014,0)],.0104)
+      }
+      finger([plus(P,0,.014,-.014),plus(P,-side*.013,.038,-.006),plus(P,-side*.032,.061,.006)],.014);
+     }
+    }else{
+     bulb(...P,.047,.02,.043,c);
+     if(fine){
+      for(let i=0;i<4;i++){
+       const p=plus(P,side*(i-1.5)*.021,-.006,.019),l=[.056,.062,.055,.043][i];
+       finger([p,plus(p,0,.002,l*.54),plus(p,side*.003,-.005,l)],.0106)
+      }
+      finger([plus(P,-side*.027,0,-.017),plus(P,-side*.051,-.005,.001),plus(P,-side*.06,-.007,.024)],.013)
+     }
+    }
+    rod(wrist,P,.026,c);return
+   }
+   // One local grip frame per tool. Index nearest the tool head. Mirroring the
+   // direction of flexion also mirrors the opposed thumb, never the mesh normals.
+   const U=g.axis,B=g.back||unit(diff(wrist,P)),R=unit(step(B,U,-dot(U,B))),F=cross(U,R);
+   const v=(theta,h,r)=>step(step(step(P,U,h),R,r*cos(theta)),F,-side*r*sin(theta));
+   const center=v(0,-.004,g.r+.023),q=frame(F,U,R.map(x=>-x));
+   rod(wrist,center,.028,c);
+   bulb(...center,.034,.048,.022,c,q);
+   if(!fine){bulb(...v(2.65,0,g.r+.009),.024,.044,.016,c,q);bulb(...v(-1.31,.024,g.r+.012),.015,.026,.016,c);return}
+   for(let j=0;j<4;j++){
+    const h=.0315-j*.021,r=j===3?.0096:.0104,D=(g.r+r)/cos(.385);
+    finger([v(.47,h,D+.003),v(1.18,h,D),v(1.95,h,D),v(2.71,h,D),v(3.27-j*.08,h,D)],r)
+   }
+   finger([v(-.34,.018,g.r+.024),v(-.96,.038,g.r+.019),v(-1.61,.043,g.r+.015),v(-2.16,.036,g.r+.0146)],.013)
   }
   const palettes=[[0x167880,0x133b46,0xd94a29],[0xd18636,0x284852,0x244252],[0x254776,0x1e3048,0xe69b28],[0xb3412c,0x4c2930,0x188079],[0x23765a,0x214940,0xe58626]];
-  function human(t,style,L,R,lean=0,walk=0,stride=0,squat=0){
+  function human(t,style,right,left,lean=0,walk=0,stride=0,squat=0,fine=false){
    const [cloth,trouser,belt]=palettes[style%5];
    const skinTone=greek?0xc98154:skin,coat=greek&&style%2===0?0xffebc7:cloth;
-   const phase=sin(walk),hip=.603-.075*squat-.025*stride*abs(phase);
-   const chest=hip+.338*cos(lean),forward=.342*sin(lean),sway=stride*.027*phase;
+   const phase=sin(walk),hip=.625-.084*squat-.025*stride*abs(phase);
+   const chest=hip+.36*cos(lean),forward=.36*sin(lean),sway=stride*.022*phase;
    shadeAt(0,.025,.28,.185);
    for(const s of [-1,1]){
-    const foot=[s*.087,.086,(stride?.20*phase:-.075)*s];
-    foot[1]+=.074*stride*max(0,-s*cos(walk));
-    const thigh=[s*.079,hip,0],knee=joint(thigh,foot,.273,[s*.14,0,1]);
-    rod(knee,thigh,.068,greek?skinTone:trouser,'v');
-    rod(foot,knee,.052,greek?skinTone:0x373034);
-    if(!greek){
-     bulb(...knee,.069,.066,.067,trouser);
-     for(let v of [.32,.51,.70])rod(lerp(foot,knee,v),lerp(foot,knee,v+.065),.055,rope);
-    }else rod(lerp(foot,knee,.05),lerp(foot,knee,.14),.054,walnut);
-    bulb(foot[0],foot[1]-.029,foot[2]+.033,.065,.05,.114,greek?walnut:0x261d25);
-    if(greek)bulb(foot[0],foot[1]+.001,foot[2]+.085,.06,.023,.044,skinTone)
+    const foot=[s*(stride?.079:.113),.075,(stride?.187*phase:-.059)*s];
+    foot[1]+=.064*stride*max(0,-s*cos(walk));
+    const thigh=[s*.083,hip,0],knee=bend(thigh,foot,.287,.282,[s*.24,0,1]);
+    rod(knee,thigh,.072,greek?skinTone:trouser,'v');
+    rod(foot,knee,.054,greek?skinTone:0x373034);
+    bulb(...knee,.066,.064,.063,greek?skinTone:trouser);
+    if(!greek)for(let v of [.32,.51,.70])rod(lerp(foot,knee,v),lerp(foot,knee,v+.065),.055,rope);
+    else rod(lerp(foot,knee,.05),lerp(foot,knee,.14),.055,walnut);
+    bulb(foot[0],foot[1]-.022,foot[2]+.036,.063,.05,.118,greek?walnut:0x261d25);
+    if(greek)bulb(foot[0],foot[1]+.002,foot[2]+.085,.06,.023,.044,skinTone)
    }
    const collar=[sway,chest,forward],waist=[0,hip+.032,.016];
-   put('v',0,hip-.042,0,.203,.205,.138,coat);
-   put('v',0,hip-.125,0,.205,.029,.143,greek?cloth:flax);
-   rod(collar,waist,.176,coat,'v',.125);
-   put('c',0,hip+.021,.011,.153,.071,.13,belt);
+   put('v',0,hip-.042,0,.189,.205,.135,coat);
+   put('c',0,hip-.129,0,.188,.026,.138,greek?cloth:flax);
+   rod(collar,waist,.173,coat,'v',.116);
+   bulb(sway,chest-.032,forward,.182,.074,.106,coat,rot(lean));
+   put('c',0,hip+.021,.011,.151,.071,.129,belt);
    cube(.045,hip+.015,.139,.064,.058,.026,gilt);
-   const neck=plus(collar,0,.062,.02);
-   pole(...neck,.069,.141,skinTone);
-   for(let side of [-1,1]){
-    rod(plus(collar,side*.068,.012,.067),plus(collar,-side*.046,-.158,.103-.135*sin(lean)),.015,greek?belt:flax);
-    const shoulder=plus(collar,side*.15,-.024,0);
-    const hand=side===1?R:L,elbow=joint(shoulder,hand,.24,[side*.32,-1,-.48]);
-    bulb(...shoulder,.074,.081,.076,coat);
-    rod(elbow,shoulder,greek?.073:.079,coat,'v');
+   const neck=plus(collar,0,.062,.025);
+   pole(...neck,.057,.141,skinTone);
+   for(const side of [-1,1]){
+    const seam=v=>plus(collar,side*(.077-.124*v),.01-.171*v,.085+.032*sin(v*PI)-.15*v*sin(lean));
+    for(let i=0;i<3;i++)rod(seam(i/3),seam((i+1)/3),.011,greek?belt:flax);
+    const shoulder=plus(collar,side*.161,-.023,0);
+    const raw=side<0?right:left,g=Array.isArray(raw)?palm(raw):raw;
+    const reach=unit(diff(shoulder,g.p)),wrist=step(g.p,reach,.078);
+    const elbow=bend(shoulder,wrist,.258,.224,g.pose==='cup'?[side*.94,-.63,-.52]:[side*.57,-1,-.34]);
+    bulb(...shoulder,.069,.074,.073,coat);
+    rod(elbow,shoulder,.073,coat,'v');
     bulb(...elbow,.061,.061,.061,greek?skinTone:coat);
-    rod(elbow,hand,.047,skinTone);
-    if(!greek)rod(elbow,lerp(elbow,hand,.55),.061,coat,'v');
-    rod(lerp(elbow,hand,greek?.03:.42),lerp(elbow,hand,greek?.19:.57),greek?.051:.059,greek?walnut:flax);
-    bulb(...hand,.055,.056,.052,skinTone);
+    rod(elbow,wrist,.047,skinTone,'v');
+    if(!greek)rod(elbow,lerp(elbow,wrist,.46),.064,coat,'v');
+    rod(lerp(elbow,wrist,greek?.095:.39),lerp(elbow,wrist,greek?.23:.54),greek?.048:.048,greek?walnut:flax);
+    bulb(...wrist,.032,.032,.032,skinTone);
+    handMesh(g,wrist,side,skinTone,fine)
    }
-   const x=sway,y=chest+.185+.008*sin(t*3),z=forward+.031+.041*sin(lean);
-   const nod=rot(.09+lean*.53);
-   bulb(x,y,z,.124,.145,.121,skinTone,nod);
-   bulb(x,y+.063,z-.023,.136,.121,.137,hair,nod);
+   // Facial features, hair and headwear move together in a single tilted head frame.
+   const nod=.082+lean*.67+.021*sin(t*3.7),q=rot(nod);
+   const head=(x,y,z)=>[sway+x,chest+.178+.006*sin(t*3)+y*cos(nod)-z*sin(nod),forward+.045+.04*sin(lean)+y*sin(nod)+z*cos(nod)];
+   const e=(x,y,z,w,h,d,k)=>bulb(...head(x,y,z),w,h,d,k,q);
+   const band=(y,z,r,h,k,part='c')=>put(part,...head(0,y,z),r,h,r,k,q);
+   e(0,0,0,.11,.132,.109,skinTone);
+   e(0,-.045,.019,.095,.083,.09,skinTone);
+   e(0,.053,-.022,.12,.11,.126,hair);
    for(const s of [-1,1]){
-    bulb(x+.119*s,y-.008,z-.002,.025,.041,.022,skinTone);
-    bulb(x+.046*s,y-.013-lean*.047,z+.11,.01,.015,.008,hair);
-    rod([x+s*.029,y+.009-lean*.04,z+.12],[x+s*.062,y+.013-lean*.04,z+.11],.006,hair)
+    e(.105*s,-.01,-.002,.019,.033,.018,skinTone);
+    e(.043*s,-.009,.101,.0105,.0095,.006,hair);
+    rod(head(s*.023,.018,.107),head(s*.062,.016,.092),.005,hair);
+    if(fine)e(.042*s,-.005,.106,.0026,.0026,.0026,flax)
    }
-   bulb(x,y-.042-lean*.04,z+.117,.018,.018,.017,skinTone);
+   e(0,-.029,.106,.014,.018,.017,skinTone);
+   if(fine)rod(head(-.018,-.062,.107),head(.018,-.062,.107),.0033,0x8f4931);
    if(!greek){
-    pole(x,y+.084,z-.008,.142,.05,style%2?flax:belt);
-    bulb(x,y+.19,z-.058,.069,.069,.063,hair);
-    pole(x,y+.153,z-.055,.061,.024,gilt,'g');
+    band(.077,-.011,.13,.04,style%2?flax:belt);
     if(style===1||style===4){
-     pole(x,y+.127,z,.223,.019,0xb88239);
-     put('cap',x,y+.196,z,.225,.132,.225,0xf4c066)
-    }else rod([x-.083,y+.079,z-.107],[x-.155,y-.036,z-.205-.033*sin(t*6)],.043,belt,'b',.013)
+     band(.113,0,.201,.016,0xb88239);band(.176,0,.202,.119,0xf4c066,'cap')
+    }else{
+     e(0,.173,-.058,.06,.065,.062,hair);band(.145,-.057,.06,.018,gilt,'g');
+     rod(head(-.07,.073,-.108),head(-.133,-.039,-.176-.026*sin(t*6)),.035,belt,'b',.013)
+    }
    }else{
-    pole(x,y+.068,z-.008,.139,.037,belt);
-    if(style%2)bulb(x,y-.078,z+.044,.12,.098,.09,hair);
-    for(let j=-2;j<=2;j++)bulb(x+j*.046,y+.094,z+.079-.013*j*j,.051,.05,.059,hair)
+    band(.068,-.008,.124,.033,belt);
+    if(style%2)e(0,-.085,.036,.094,.078,.075,hair);
+    for(let j=-2;j<=2;j++)e(j*.04,.08,.071-.012*j*j,.044,.049,.05,hair)
    }
   }
+
   function bench(){
    for(const side of [-1,1]){
     for(const end of [-1,1])rod([side*.67,0,end*.276],[side*.64,.56,end*.14],.073,cedar,'b');
@@ -2170,121 +2493,154 @@ const Workshop=(()=>{
    for(let off of [.21,1.34])pole(x,y+off*r,z,r*1.044,.12*r,gilt,'g');
    pole(x,y+1.42*r,z,r*.887,.02*r,paint)
   }
+// Half-round, hollow roll tile, or the angular marble cover of a Greek roof.
+  function coverSample(x,y,z,k=1){
+   put('sample',x,y,z,k,k,k,greek?0xf5dfbf:key==='jin'?0x458982:0xffb228)
+  }
+  const tracking=new V();
   function craft(action,t,u){
    const wave=TAU*t,thump=.5-.5*cos(wave*1.32),inked=action==='paint',varnish=action==='lacquer',painting=inked||varnish;
    const sculpt=action==='chisel'||action==='flute',saw=action==='plane'||action==='rub';
-   const benchZ=.457;
+   const benchZ=.604;
    space(...station,angle);bench();
-   const posOffset=dx=>space(station[0]+cos(angle)*dx-sin(angle)*benchZ,0,station[2]-sin(angle)*dx-cos(angle)*benchZ,angle);
-   const person=(x,style,L,R,bend)=>{
-    posOffset(x);human(t,style,plus(L,-x,0,benchZ),plus(R,-x,0,benchZ),bend,0,0,.31);
+   const person=(x,style,right,left,bend)=>{
+    const dx=x*cos(angle)-sin(angle)*benchZ,dz=-x*sin(angle)-cos(angle)*benchZ;
+    space(station[0]+dx,0,station[2]+dz,angle);
+    human(t,style,shift(right,-x,0,benchZ),shift(left,-x,0,benchZ),bend,0,0,.14,true);
+    tracking.set(x*cos(angle),0,-x*sin(angle));
     space(...station,angle)
    };
    if(painting){
     const col=greek?ink:0x075760;
-    let xx,zz,yy,progress=clamp((u-.04)/.89),lift=0;
-    if(varnish){
-     const post=action==='lacquer'&&current===2;
-     const rows=10,total=rows*progress,cell=min(rows-1,Math.floor(total)),part=total-cell;
-     const zz1=(cell%2?1-part:part);
-     xx=-.64+cell*.138;zz=-.184+zz1*.368;yy=.79;
-     if(post){
-      rod([-.773,.799,0],[.767,.799,0],.148,0xd59a58);
-      xx=-.77+1.54*progress;zz=.111*sin(wave*.90);yy=.794+sqrt(.149**2-zz*zz);
-      if(progress>0)rod([-.771,.799,0],[xx,.799,0],.151,cinnabar,'g');
-      for(let a of [-1,1]){rod([a*.732,.799,0],[a*.77,.799,0],.157,gilt,'g');cube(a*.53,.69,0,.16,.095,.44,walnut)}
-     }else{
-      cube(0,.715,0,1.43,.143,.43,0xe0a360);
-      for(let i=0;i<=cell;i++){
-       const f=i===cell?part:1;
-       if(f>.001)cube(-.64+i*.138,.79,(i%2?1:-1)*.19*(1-f),.139,.009,.38*f,cinnabar)
-      }
-      for(let s of [-1,1])cube(0,.79,s*.213,1.45,.032,.034,gilt)
+    let tip,progress=clamp((u-.04)/.89),normal=[0,1,0],lift=0;
+    const post=varnish&&current===2;
+    if(post){
+     // The moving brush follows the circular surface rather than the cylinder's centreline.
+     const a=.81*sin(wave*.90),x=-.699+1.398*progress;
+     normal=[0,cos(a),sin(a)];tip=step([x,.804,-.024],normal,.123);
+     rod([-.803,.804,-.024],[.803,.804,-.024],.119,0xd59a58);
+     if(progress>0)rod([-.759,.804,-.024],[x+.057,.804,-.024],.121,cinnabar,'g');
+     for(let s of [-1,1]){
+      rod([s*.758,.804,-.024],[s*.806,.804,-.024],.127,gilt,'g');
+      cube(s*.53,.663,-.024,.143,.04,.39,walnut);
+      for(let j of [-1,1])cube(s*.53,.706,-.024+j*.136,.143,.055,.089,cedar,rot(-j*.61))
      }
-     pot(.84,.648,-.14,.097,0xee3015);
+     pot(.878,.646,.149,.081,0xe6321d)
+    }else if(varnish){
+     const rows=10,total=rows*progress,cell=min(rows-1,Math.floor(total)),part=total-cell;
+     const advance=smooth(part/.84),p=cell%2?1-advance:advance;
+     const transit=smooth((part-.84)/.16);
+     lift=cell<rows-1?.042*sin(PI*transit):0;
+     tip=[-.615+.137*(cell+(cell<rows-1?transit:0)),.793+lift,-.161+p*.326];
+     cube(0,.716,0,1.43,.141,.43,0xe0a360);
+     for(let i=0;i<=cell;i++){
+      const f=i===cell?advance:1;
+      if(f>.001)cube(-.615+i*.137,.789,(i%2?1:-1)*.175*(1-f),.137,.005,.35*f,cinnabar)
+     }
+     for(let s of [-1,1])cube(0,.795,s*.207,1.45,.028,.023,gilt);
+     pot(.859,.646,.136,.091,0xee3015)
     }else{
-     // Parametric strokes in the surface's local frame can be reused on other supports.
-     const pitch=.38,cs=cos(pitch),sn=sin(pitch),m=rot(pitch);
-     const at=(x,z,h=.043)=>[x,.773-z*sn+h*cs,z*cs+h*sn];
-     cube(0,.773,0,1.56,.075,.49,col,m);
-     for(let s of [-1,1]){cube(...at(0,s*.218),1.57,.023,.025,gilt,m);cube(...at(s*.76,0),.036,.024,.49,light,m)}
+     const pitch=.27,cs=cos(pitch),sn=sin(pitch),m=rot(pitch);
+     const at=(x,z,h=.045)=>[x,.757-z*sn+h*cs,z*cs+h*sn];
+     cube(0,.757,0,1.56,.075,.452,col,m);
+     for(let s of [-1,1]){
+      cube(...at(0,s*.21),1.57,.021,.021,gilt,m);cube(...at(s*.76,0),.036,.024,.455,light,m);
+      cube(s*.57,.702,-.157,.107,.118,.07,walnut)
+     }
      for(let j=-2;j<=2;j++){
-      let px=j*.28;cube(...at(px,0,.041),.177,.011,.177,greek?0x934728:0x127f89,rot(pitch,PI*.25));
-      bulb(...at(px,0,.05),.029,.013,.029,0xff9760,m)
+      let px=j*.28;cube(...at(px,0,.041),.177,.009,.177,greek?0x934728:0x127f89,rot(pitch,PI*.25));
+      bulb(...at(px,0,.05),.025,.009,.025,0xff9760,m)
      }
      const path=greek?[[0,0],[0,.105],[.193,.105],[.193,-.016],[.11,-.016],[.11,.039],[.061,.039],[.061,-.11],[.276,-.11],[.276,0],[.28,0]]:null;
      const curve=k=>{
       if(greek){
-       let j=Math.floor(k/10);const [x,z]=path[k%10];return at(-.70+j*.28+x,z,.058)
+       let j=Math.floor(k/10);const [x,z]=path[k%10];return at(-.70+j*.28+x,z,.061)
       }
-      return at(k/68*1.4-.7,.118*sin(k/68*TAU*4),.058)
+      return at(k/68*1.4-.7,.118*sin(k/68*TAU*4),.061)
      };
-     let total=greek?50:68,limit=progress*total,tip=curve(0);
+     const total=greek?50:68,limit=progress*total;
+     tip=curve(0);
      for(let j=0;j<limit;j++){
       const end=lerp(curve(j),curve(j+1),min(1,limit-j));
-      rod(tip,end,.013,0xffcf51,'g');tip=end
+      rod(tip,end,.012,0xffcf51,'g');tip=end
      }
-     [xx,yy,zz]=tip;
-     for(let j=0;j<3;j++)pot(.88,.65,(j-1)*.18,.074,[mineral,cinnabar,gilt][j]);
+     for(let j=0;j<3;j++)pot(.88,.646,(j-1)*.18,.074,[mineral,cinnabar,gilt][j]);
     }
-    const a=[xx,yy+.013,zz],b=plus(a,.073,.358,-.193);
+    const reach=clamp((tip[2]+.2)/.37);
+    const axis=unit([-.305,.905,-.31-.64*reach]);
+    const a=tip,b=step(a,axis,varnish?.354:.402);
     if(varnish){
-     cube(...a,.132,.069,.065,cinnabar);cube(...lerp(a,b,.16),.127,.069,.057,light,rot(-.48))
+     const pitch=post?Math.atan2(normal[2],normal[1]):0;
+     const root=step(a,normal,.046),neck=step(a,axis,.093);
+     cube(...step(a,normal,.024),.123,.048,.026,cinnabar,rot(pitch));
+     rod(root,neck,.127,light,'b',.03);
+     rod(neck,b,.019,walnut);rod(neck,step(a,axis,.124),.023,gilt,'g')
     }else{
-     rod(a,lerp(a,b,.21),.029,light,'v');bulb(...a,.015,.019,.013,gilt)
+     rod(step(a,axis,.078),a,.022,light,'v');bulb(...a,.011,.013,.011,gilt);
+     rod(step(a,axis,.074),b,.011,walnut);
+     rod(step(a,axis,.072),step(a,axis,.097),.014,gilt,'g')
     }
-    rod(lerp(a,b,.19),b,varnish?.024:.012,walnut);
-    rod(lerp(a,b,.21),lerp(a,b,.33),varnish?.027:.016,gilt,'g');
-    const move=xx-.115,hold=[move-.184,.687,-.269];
-    person(move,inked?2:3,hold,lerp(a,b,.56),.38+sin(t*3)*.042)
+    const x=tip[0]+.062,hold=min(.85,x+.176);
+    // Free hand braces a dry stop outside the workpiece and paint pots.
+    cube(0,.656,-.281,1.87,.027,.084,cedar);
+    person(x,inked?2:3,grip(step(a,axis,.187+.063*reach),axis,varnish?.019:.011,[-1,0,-.46]),palm([hold,.693,-.304]),.33+.20*reach)
    }else if(action==='tile'){
-    for(let j=0;j<5;j++)for(let s of [-1,1]){
-     let x=j*.089+.31;cube(s*x,.735,0,.075,.158,.424,greek?0xd77144:0xd29021);
-     rod([s*x,.811,-.212],[s*x,.811,.212],.043,greek?0xffb274:0xe8a632,'g');
+    for(let j=0;j<2;j++)for(let s of [-1,1]){
+     coverSample(s*(.49+j*.265),.644,.043,.96)
     }
-    let f=.5+.5*sin(t*2.68),x=-.213+.426*f,y=.726+.212*sin(f*PI);
-    for(let j=-2;j<=2;j++){
-     const a=j*.45;
-     rod([x+.105*sin(a),y+.084*cos(a),-.185],[x+.105*sin(a),y+.084*cos(a),.164],.058,greek?0xe8a073:0xffb625,'b',.035)
-    }
-    person(x*.65,0,[x-.115,y+.047,-.104],[x+.115,y+.047,-.104],.31+.15*abs(2*f-1))
+    const f=.5-.5*cos(t*2.68),x=-.173+.346*f,y=.739+.15*sin(f*PI),z=-.044;
+    for(let s of [-1,1])for(let k of [-1,1])cube(s*.173,.690,z+.139*k,.245,.094,.041,walnut);
+    coverSample(x,y,z);
+    const cup=s=>palm([x+s*.138,y+.017,z-.069],'cup');
+    person(x*.82,0,cup(-1),cup(1),.275+.16*abs(2*f-1))
    }else{
     const flute=action==='flute',stony=sculpt||action==='rub';
-    const blockTop=flute?1.036:stony?.87:.816;
+    const blockTop=flute?.881:stony?.806:.798;
     if(flute){
-     pole(0,.84,0,.274,.39,stone);
-     for(let j=0;j<20;j++){const a=j*TAU/20;pole(.27*cos(a),.835,.27*sin(a),.022,.38,0xffedc9)}
+     pole(0,.7625,.09,.241,.237,stone);
+     for(let j=0;j<20;j++){const a=j*TAU/20;pole(.237*cos(a),.76,.09+.237*sin(a),.019,.228,0xffedc9)}
     }else{
-     cube(0,(.65+blockTop)*.5,0,stony?1.17:1.68,blockTop-.65,.312,stony?stone:0xd2854a);
-     if(!stony){for(let x of [-.58,.58])cube(x,blockTop+.003,0,.03,.007,.31,walnut);
-     if(!saw)cube(0,blockTop+.003,0,.175,.007,.097,walnut)}
+     cube(0,(.643+blockTop)*.5,0,stony?1.17:1.68,blockTop-.643,.32,stony?stone:0xd2854a);
+     if(!stony){for(let x of [-.58,.58])cube(x,blockTop+.002,0,.024,.004,.31,walnut);
+     if(!saw)cube(0,blockTop+.002,-.072,.175,.004,.082,walnut)}
     }
     if(saw){
-     const x=.26*sin(t*5.3);
-     cube(x,blockTop+.042,0,.3,.09,.177,stony?0xb9a486:cedar);
-     cube(x,blockTop+.099,0,.057,.101,.13,iron,rot(0,0,.32));
-     person(x*.59,4,[x-.105,blockTop+.112,-.036],[x+.105,blockTop+.112,-.036],.357)
+     const x=.256*sin(t*5.3),y=blockTop+.135,z=-.066;
+     cube(x,blockTop+.035,z,.254,.07,.149,stony?0xb9a486:cedar);
+     cube(x,blockTop+.096,z,.047,.094,.109,iron,rot(0,0,.32));
+     rod([x-.213,y,z],[x+.213,y,z],.021,walnut);
+     for(let s of [-1,1])rod([x+s*.041,y,z],[x+s*.061,y,z],.026,gilt,'g');
+     const hold=s=>grip([x+s*.132,y,z],[-s,0,0],.021,[0,.84,-1]);
+     person(x*.7,4,hold(-1),hold(1),.365)
     }else{
-     const x=flute?.14*sin(t*.7):.042*sin(t*3.1);
-     const point=[x,blockTop+.008,flute?-sqrt(.27**2-x*x):-.015],chisel=plus(point,-.077,.184,-.052);
-     rod(point,chisel,.022,iron);rod(lerp(point,chisel,.66),chisel,.034,cedar);
-     const tip=plus(chisel,.01+.285*thump,.074+.245*thump,-.022);
-     const end=plus(tip,.316-.208*thump,-.077-.211*thump,-.136);
-     rod(tip,end,.024,cedar);cube(...tip,.146,.126,.121,sculpt?iron:walnut,rot(0,0,-thump*.81));
-     person(x,sculpt?1:0,lerp(point,chisel,.478),lerp(tip,end,.802),.26+.155*(1-thump));
-     if(!cpu)for(let i=0;i<9;i++){
-      const v=(t*1.32)%1;if(v>.49)continue;
+     // Left hand braces the chisel. A rigid mallet rotates about the right grip.
+     // The flat underside meets the ferrule at phase zero and clears it on the return.
+     const x=flute?.112*sin(t*.7):.042*sin(t*3.1);
+     const point=[x,blockTop+(stony?0:.004),flute?.09-sqrt(.228**2-x*x):-.074];
+     const axis=unit([.183,1,-.105]),butt=step(point,axis,.209);
+     rod(point,step(point,axis,.084),.014,iron);
+     rod(step(point,axis,.069),butt,.021,cedar);
+     rod(step(point,axis,.185),butt,.025,iron,'g');
+     const a=.83*thump,head=plus(butt,-.022-thump*(.08+.182*thump),.064+.221*thump,-.004);
+     const U=[cos(a),sin(a),0],handle=unit([cos(a),sin(a),.37]);
+     const end=step(head,handle,-.352),neck=step(head,handle,-.059);
+     rod(neck,end,.019,cedar);rod(step(head,handle,-.327),end,.022,walnut);
+     cube(...head,.15,.12,.118,sculpt?iron:walnut,rot(0,0,a));
+     for(let s of [-1,1])cube(...step(head,U,s*.059),.01,.121,.119,sculpt?0x333c42:bronze,rot(0,0,a));
+     person(x-.038,sculpt?1:0,grip(step(head,handle,-.261),handle,.019,[0,-.48,-1]),grip(step(point,axis,.119),axis,.021,[1,0,-.5]),.235+.091*(1-thump));
+     if(!cpu)for(let i=0;i<7;i++){
+      const v=(t*1.32)%1;if(v>.34)continue;
       const a=i*2.4;
-      cube(x+.46*v*cos(a),blockTop+.01+v*(.57+.17*(i%3))-v*v*1.89,point[2]+v*.43*sin(a),.022,.017,.026,sculpt?flax:light,rot(a+v*6))
+      cube(x+.41*v*cos(a),blockTop+.012+v*(.57+.14*(i%3))-v*v*1.32,point[2]+v*.41*sin(a),.014,.012,.016,sculpt?flax:light,rot(a+v*6))
      }
     }
    }
-   // Small stores remain on the apron, clear of the central steps.
-   for(let j=0;j<3;j++)cube(-1.18,.097+j*.18,.055,.45,.17,.55,greek?stone:cedar);
-   pot(-1.19,.546,0,.128,painting?gilt:ink);
-   if(painting)for(let j=-1;j<=1;j++)rod([-1.19,.66,0],[-1.19+j*.076,1.016,.033*j],.015,walnut);
-   shadeAt(-1.18,.055,.35,.37)
+   for(let j=0;j<3;j++)cube(-1.25,.096+j*.18,.055,.45,.17,.55,greek?stone:cedar);
+   pot(-1.25,.541,0,.128,painting?gilt:ink);
+   if(painting)for(let j=-1;j<=1;j++)rod([-1.25,.66,0],[-1.25+j*.076,1.016,.033*j],.015,walnut);
+   shadeAt(-1.25,.055,.35,.37)
   }
+
   function stocks(action){
    const wood=!greek&&current>1&&current<8;
    for(let j=0;j<3;j++)for(let k=0;k<3-j;k++){
@@ -2339,12 +2695,16 @@ const Workshop=(()=>{
    if(!cpu){
     const f=.5+.5*cos(t*6.2);
     space(post[0]+1.551*cos(angle)+.08*sin(angle),0,post[2]-1.551*sin(angle)+.08*cos(angle),angle-PI/2);
-    human(t,0,[-.026,.97-.286*f,.35],[.026,1.18-.311*f,.35],.089+.216*f,0,0,f);
+    const haul=y=>{
+     const v=(y-.122)/(top-.314);
+     return grip([.08-.113*(1-v),y,.34+.071*v],[.113,top-.314,.071],.016)
+    };
+    human(t,0,haul(.975-.241*f),haul(1.179-.246*f),.089+.204*f,0,0,f);
    }
   }
   function porters(t,action){
    const wood=!greek&&current>1&&current<8;
-   const r=greek?12.1:key==='jin'?10.15:9.87;
+   const r=greek?12.1:key==='jin'?10.32:9.87;
    const phase=t*.228-.88,progress=sin(phase),dir=cos(phase);
    // Place the turning points beyond the close-up camera's line of sight.
    const reach=greek?3.48:3.64, x=progress*reach+(greek?2.95:-1.19);
@@ -2356,54 +2716,76 @@ const Workshop=(()=>{
    const gait=TAU*(timeWalk/.81),bob=-.025*abs(sin(gait));
    for(let s of [-1,1]){
     space(wx+s*.84*sin(heading),0,wz+s*.84*cos(heading),heading);
-    human(t,s<0?1:4,[-.213,.934+bob,.207],[.215,.794+bob,.105],.1,gait+.09*s,1)
+    human(t,s<0?1:4,grip([-.226,1.054+bob,.249],[0,0,1],.043,[0,-1,0]),[.245,.661+bob,.088+.102*cos(gait)],.1,gait,1)
    }
    space(wx,0,wz,heading);
-   rod([-.20,1.009+bob,-1.41],[-.20,1.009+bob,1.41],wood?.07:.043,cedar);
+   rod([-.226,1.054+bob,-1.41],[-.226,1.054+bob,1.41],.043,cedar);
    for(let s of [-1,1]){
-    rod([-.20,1.009+bob,1.41*s],[-.20,1.009+bob,1.43*s],wood?.067:.039,light);
-    for(const j of [-1,1])rod([-.20,1.05+bob,s*.23],[-.20+j*.207,.54+bob,s*.34],.014,rope);
+    rod([-.226,1.054+bob,1.41*s],[-.226,1.054+bob,1.43*s],.042,light);
+    for(const j of [-1,1])rod([-.226,1.054+bob,s*.23],[-.20+j*.207,.54+bob,s*.34],.014,rope);
    }
    cube(-.20,.528+bob,0,.444,.056,.755,walnut);
    if(wood)for(let j=-1;j<=1;j++)rod([-.20+j*.132,.62+bob,-.47],[-.20+j*.132,.62+bob,.47],.067,light);
    else for(let j=0;j<2;j++)cube(-.20,.599+bob+j*.083,0,.354,.08,.65,action==='tile'?gilt:stone)
   }
-  function atBuilding(t,action,built){
-   const D=key==='jin'?5.45:key==='gate'?3.48:4.45,W=key==='jin'?6.62:8;
-   // A separate walk-board stands on the ground, or on a completed platform.
-   const floor=greek?(built.includes(1)?1.08:built.includes(0)?.27:0):(built.includes(0)?1.43:0);
-   const laying=action==='tile';
-   const x=greek?5.32+.97:laying?1.52:W/((key==='jin')?7:9),z=greek?2*1.52:laying?D+1.78:D+.75;
-   const h=laying?(greek?5.44:4.68):greek?[0,0,1.65,3,1,1.78,3.34,3.8,4.26,4.45][current]:[0,0,.13,2.48,2.81,3,1.15,3.16,3.34,3.35][current];
-   const baseY=laying?.005:greek&&floor<1?floor+.004:floor;
-   const deck=baseY+h;
-   space(x,baseY,z,angle);
+function atBuilding(t,action,built){
+   const D=key==='jin'?5.45:key==='gate'?3.48:4.45;
+   const laying=action==='tile',decorating=action==='paint'||action==='lacquer';
+   // Stand between the posts or clear of the outside stringer of the stairs.
+   const x=greek?(laying?7.02:6.655):laying?(key==='gate'?3.98:3.39):.18;
+   const z=greek?1.52:laying?D+2.04:D+.65;
+   const floor=laying?0:greek?(built.includes(0)?.272:0):built.includes(0)?1.429:0;
+   const h=laying?(greek?5.453:4.61):greek?[0,0,1.62,3,1.2,1.78,3.34,3.8,4.27,4.45][current]:[0,0,0,2.14,2.28,2.32,1.15,2.26,2.31,2.29][current];
+   space(x,floor,z,angle);
    if(h>.25){
-    for(let s of [-1,1]){
-     for(let k of [-1,1])pole(s*.897,h*.5,k*.197,.035,h,ochre);
-     for(let j=.18;j<h;j+=.31)rod([s*.897,j,-.197],[s*.897,j,.197],.025,cedar);
-     rod([s*.897,h-.058,.197],[-s*.897,.073,.197],.026,cedar);
-     rod([s*.897,h-.058,-.197],[-s*.897,.073,-.197],.026,cedar)
+    const w=laying?.423:.674,d=greek&&!laying?.117:.178;
+    for(const s of [-1,1]){
+     for(const k of [-1,1])pole(s*w,h*.5,k*d,.031,h,ochre);
+     for(let j=.16;j<h-.08;j+=.31)rod([s*w,j,-d],[s*w,j,d],.024,cedar);
+     rod([s*w,h-.06,d],[-s*w,.067,d],.026,cedar);
+     rod([s*w,h-.06,-d],[-s*w,.067,-d],.026,cedar)
     }
-    cube(0,h-.039,0,2.03,.078,.578,light)
+    cube(0,h-.039,0,2*w+.16,.078,.51,light)
    }
-   const worker=(action==='paint'||action==='lacquer'),lift=.5+.5*sin(t*(worker?3.6:5.1));
-   space(x,(h>.25?deck:baseY)+.01,z,angle+PI);
-   const stop=.35+.17*lift;
-   const right=[.104,.904+.237*lift,stop],left=[-.21,.75,.199];
-   human(t,worker?3:2,left,right,.122+.18*lift,0,0,.4);
+   const v=.5+.5*sin(t*(decorating?3.6:4.1));
+   space(x,floor+h,z,angle+PI);
    if(laying){
-    for(let k=-2;k<=2;k++){
-     const angle=k*.57;
-     rod(plus(right,.086*sin(angle),.08*cos(angle),-.08),plus(right,.086*sin(angle),.08*cos(angle),.21),.032,greek?stone:key==='jin'?mineral:gilt,'g')
-    }
+    const y=.807+.156*v,z0=.345+.084*v,k=.81;
+    coverSample(0,y,z0,k);
+    const hand=s=>palm([s*.111,y+.016,z0-.041],'cup');
+    human(t,2,hand(-1),hand(1),.182+.142*v,0,0,.24)
    }else{
-    rod(right,[.114,.977+.29*lift,.612],.021,walnut);
-    cube(.114,.977+.29*lift,.608,worker?.106:.171,worker?.088:.123,.084,worker?cinnabar:iron);
+    const target=[-.134,.934+.245*v,.517+(greek?.057:0)];
+    const hold=plus(target,-.028,-.104,-.162);
+    const other=decorating?grip([.234,.755,.249],[0,1,0],.018):[.232,.786,.216];
+    human(t,decorating?3:2,grip(hold,diff(target,hold)),other,.16+.086*v,0,0,.26);
+    rod(plus(hold,-.008,-.052,-.081),target,.018,walnut);
+    cube(...target,decorating?.105:.134,decorating?.076:.103,.081,decorating?cinnabar:iron);
+    if(decorating){
+     pot(.234,.558,.249,.083,cinnabar);
+     rod([.234,.663,.249],[.234,.805,.249],.018,walnut)
+    }
    }
-   if(worker)pot(-.216,.585,.215,.086,cinnabar)
   }
+  function farWorker(t){
+   const hit=.5-.5*cos(t*6.1),y=.876+.175*hit;
+   const a=[-.21,y,.274],b=[-.082,y+.024,.403];
+   human(t,1,grip(a,diff(b,a),.018),[.204,.827,.244],.216,0,0,.184);
+   rod(lerp(a,b,-.46),b,.018,cedar);
+   cube(...b,.122,.107,.102,iron);
+   cube(0,.423,.398,.64,.846,.206,greek?stone:ochre)
+  }
+
   let current=-1,epoch=0,rigHeight=2.36,previousHeight=2.36;
+  // The close camera sees the full workshop, without a passing porter
+  // being cut in half at the near plane. Restore instance counts on exit.
+  function remember(which){for(const item of Object.values(pools))item.userData[which]=item.count}
+  function spotlight(active){
+   for(const item of Object.values(pools)){
+    item.count=item.userData[active?'work':'all']??item.count;
+    item.visible=item.count>0
+   }
+  }
   function draw(i,u,seconds,built){
    if(current!==i||u===0){
     previousHeight=seconds===0?2.36:rigHeight;
@@ -2411,7 +2793,7 @@ const Workshop=(()=>{
    }
    const t=seconds-epoch,action=plan[i][2];root.visible=true;
    for(const k in pools)pools[k].count=0;
-   craft(action,t,u);
+   craft(action,t,u);remember("work");
    porters(seconds,action);
    space(...greek?[8.19,0,7.85]:[-7.54,0,station[2]-.19],angle);
    stocks(action);
@@ -2421,13 +2803,11 @@ const Workshop=(()=>{
     // Timber and ashlar stock on the far side are visible when orbiting.
     space(...greek?[-8.16,0,3]:[4.21,0,-8.05],angle+PI);
     stocks(action);
-    space(...greek?[-8.29,0,.86]:[1.84,0,-9.64],angle+PI);
-    human(t,1,[-.185,.74,.192],[.144,.83+.195*sin(t*3),.282],.26,0,0,.29);
-    rod([.144,.83+.195*sin(t*3),.282],[.185,.991+.195*sin(t*3),.29],.025,cedar);
-    cube(.185,.991+.195*sin(t*3),.29,.177,.118,.091,iron);
-    cube(0,.48,.337,.64,.94,.21,greek?stone:ochre);
+    space(...greek?[-8.29,0,.86]:[key==='jin'?3.46:1.84,0,-9.64],angle+PI);
+    farWorker(t);
    }
    for(const item of Object.values(pools)){
+    item.userData.all=item.count;
     item.instanceMatrix.needsUpdate=true;
     if(item.instanceColor)item.instanceColor.needsUpdate=true;
     item.visible=item.count>0
@@ -2437,7 +2817,7 @@ const Workshop=(()=>{
    root.removeFromParent();root.children.forEach(m=>{m.geometry.dispose();m.dispose()});shade.dispose();metallic.dispose();shadowMat.dispose()
   }
   root.visible=false;
-  return{root,draw,dispose,angle,work,plan}
+  return{root,draw,dispose,angle,work,plan,tracking,spotlight,get chipping(){return ["mortise","chisel","flute"].includes(plan[current]?.[2])}}
  }
  return {create,plans}
 })();
@@ -2450,7 +2830,7 @@ const Stage=(()=>{
  const stage=$('view'),rendererOptions={alpha:true,antialias:true,preserveDrawingBuffer:true,powerPreference:'high-performance'};
  let renderer,scene,camera,model,scaffold,ground,sun,sky,id,orbit=false,live=false,dirty=true,marked=-1,time0=0,animation=null,clock=0,falling=[],canvasFallback;
  let theta,phi,zoom,dist,cy,focus=0,w=0,h=0;
- let shop,workTime=0,close=false,closeMix=0,closeYaw=.43,closePhi=.448,closeZoom=1;
+ let shop,workTime=0,close=false,closeMix=0,closeYaw=1.15,closePhi=.388,closeZoom=1;
  let workCut=0,forceWide=false;
  let roofMix=0,roofCut=0,roofLock=false,roofAuto=true,roofTheta=.39,roofPhi=.7,roofZoom=1;
  let panX=0,lens=0;
@@ -2505,7 +2885,7 @@ const Stage=(()=>{
   if(!shop?.root.visible)return;
   roofAuto=false;roofLock=false;roofCut=0;
   close=!(close||workCut>.36);forceWide=!close;
-  if(close){closeYaw=.43;closePhi=.448;closeZoom=1;spin(false)}
+  if(close){closeYaw=shop.chipping?1.15:.54;closePhi=shop.chipping?.388:.46;closeZoom=1.18;spin(false)}
   markClose(close);dirty=true
  }
  function near(){return close||(!forceWide&&workCut>.48)}
@@ -2544,15 +2924,19 @@ const Stage=(()=>{
   let d=dist/zoom,clip=.3;
   eye.set(d*sin(theta)*cos(phi),cy+d*sin(phi),d*cos(theta)*cos(phi));point.set(0,cy,0);
   if(closeMix>0&&shop){
-   const a=shop.angle+closeYaw,cd=max(4.85,5.17/camera.aspect)/closeZoom;
-   look.copy(shop.work);look.y=.76;
-   closeEye.set(cd*sin(a)*cos(closePhi),cd*sin(closePhi),cd*cos(a)*cos(closePhi)).add(look);
+   const a=shop.angle+closeYaw,cd=max(3.74,4.63/camera.aspect)/closeZoom;
+   look.copy(shop.work).addScaledVector(shop.tracking,min(.98,.43+.6*(closeZoom-1)));
+   look.x-=.154*sin(shop.angle);look.z-=.154*cos(shop.angle);
+   look.y=.766+.166*ramp(closeZoom-1);
+   const elev=max(closePhi,1.16*ramp(-cos(closeYaw)*1.37));
+   closeEye.set(cd*sin(a)*cos(elev),cd*sin(elev),cd*cos(a)*cos(elev)).add(look);
    const k=1-Math.pow(cd/d,closeMix);
    const blend=d>cd+.1?k/(1-cd/d):closeMix;
    point.lerp(look,blend);eye.lerp(closeEye,blend);
    // Keep the workbench in view when the camera swings behind the terrace.
    clip+=ramp((closeMix-.72)/.28)*max(0,cd-1.96)
   }
+  if(shop?.root.visible)shop.spotlight(closeMix>.64&&roofMix<.5);
   if(roofMix>0){
    const gr=id==='par',jin=id==='jin',tai=id==='tai',second=lens===2;
    let a=roofTheta+(gr?(lens?second?PI:0:PI/2):0),rd=max(3.85,4.32/camera.aspect)/roofZoom;
@@ -2700,6 +3084,7 @@ const Stage=(()=>{
   let lastBeat=0;
   showShop(true);workCut=0;
   shop.draw(trade,0,workTime,installed);
+  if(!close){closeYaw=shop.chipping?1.15:.54;closePhi=shop.chipping?.388:.46;closeZoom=1.18}
   let lastU=-1;
   function advance(u){
    workTime=t0+u*duration*.001;
@@ -3147,7 +3532,7 @@ const Stage=(()=>{
    const frustum=new T.Frustum().setFromProjectionMatrix(vp);
    // Up close, draw a ground wash instead of projecting the plinth through the eye.
    const atBench=closeMix>.69;
-   const closeTiles=id!=='par'&&roofMix>=.5&&!atBench;
+   const closeTiles=atBench||id!=='par'&&roofMix>=.5;
    if(closeTiles){
     if(pixels?.width!==w||pixels.height!==h){
      pixels=ctx.createImageData(w,h);depth=new Float32Array(w*h)
@@ -3237,7 +3622,15 @@ const Stage=(()=>{
      m.getMatrixAt(slot,local);world.multiplyMatrices(m.matrixWorld,local);project(m,world,slot)
     }
    });
-   if(closeTiles){ctx.putImageData(pixels,0,0);return}
+   if(closeTiles){
+    if(atBench){
+     for(let j=0;j<w*h;j++)if(!pixels.data[4*j+3]){
+      const y=Math.floor(j/w)/h;pixels.data[4*j]=248-25*y;pixels.data[4*j+1]=237-30*y;
+      pixels.data[4*j+2]=218-46*y;pixels.data[4*j+3]=255
+     }
+    }
+    ctx.putImageData(pixels,0,0);return
+   }
    polys.sort((a,b)=>b[3]-a[3]);ctx.lineWidth=.62;for(let [p,q,r,z,color] of polys){ctx.beginPath();ctx.moveTo(p[0],p[1]);ctx.lineTo(q[0],q[1]);ctx.lineTo(r[0],r[1]);ctx.closePath();ctx.strokeStyle=ctx.fillStyle='#'+color;ctx.fill();ctx.stroke()}
   }
   return {domElement:canvas,setPixelRatio(){},setSize(w,h){canvas.width=w;canvas.height=h},render}
