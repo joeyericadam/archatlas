@@ -4494,6 +4494,71 @@ const Stage=(()=>{
  let renderer,scene,camera,model,scaffold,ground,sun,sky,id,live=false,dirty=true,marked=-1,time0=0,animation=null,clock=0,falling=[],canvasFallback;
  let theta,phi,zoom,dist,cy,focus=0,w=0,h=0;
  let shop,workTime=0;
+// The completed model has no timeline. In particular, the Duomo's exterior
+// dome (part 6) and the painting on its inner surface (part 9) are separate.
+ const featuredPart={duomo:6,bao:9,tai:9,gate:9,jin:10,par:10,tower:9,qinian:9};
+ const onDisplay=()=>mode==='view'||mode==='won';
+ // A completed workbench or interior detail needs its own sightline.
+ // For other trades reuse just the camera coordinates, never the film interval.
+ const installedViews={
+  duomo:{
+   1:[[10.32,3.71,7.35],[3.15,2.53,5.33]],
+   5:[[9.34,9.42,6.11],[0,7.55,-3.46]],
+   6:[[12.08,16.8,14.22],[0,11.61,-3.46]],
+   9:[[.001,.74,-3.46],[.001,12.59,-3.509]],
+   10:[[2.55,4.39,24.04],[0,3.51,10.75]],
+   12:[[.08,4.67,14.35],[0,4.636,10.58]]
+  },
+  jin:{10:[[2.09,3.69,11.48],[2.904,3.342,5.6]]},
+  par:{
+   2:[[3.41,3.5,19.84],[1.94,2.98,12.04]],
+   3:[[3.07,4.016,15.51],[2.275,4.86,12.08]],
+   4:[[4.558,2.68,9.155],[4.025,2.594,4.364]],
+   6:[[3.14,4.12,16.57],[1.28,5.13,12.58]],
+   7:[[1.08,5.7,15.88],[.76,5.96,12.57]]
+  },
+  tower:{
+   2:[[3.61,1.36,3.83],[1.35,1.42,1.43]],
+   3:[[.18,1.4,4.56],[0,1.42,2.023]],
+   4:[[1.65,3.55,5.047],[.83,2.13,2.28]],
+   6:[[4.94,9.68,10.78],[0,8.98,0]],
+   7:[[3.8,12.74,8.5],[0,12.41,0]]
+  },
+  qinian:{
+   2:[[0,1.774,3.17],[0,2.19,-.59]],
+   3:[[.017,1.831,1.52],[0,2.26,-2.16]],
+   4:[[4.044,2.18,7.42],[.913,2.41,3.43]],
+   6:[[.02,2.395,7.535],[0,2.294,3.324]],
+   7:[[2.64,2.63,6.884],[1.44,3.615,3.246]]
+  }
+ };
+ function planFor(i){
+  const work=tradeView(i);
+  if(!work||!onDisplay())return work;
+  const composed=installedViews[id]?.[i];
+  if(composed)return composed;
+  if(work[0]!=='workshop')return work.slice(0,2);
+  const z=id==='jin'?5.57:id==='gate'?3.57:4.55;
+  const x=id==='jin'?2.9:id==='tai'?2.5:3.16;
+  switch(i){
+   case 2:return [[x+3.18,3.685,z+6.36],[x,3.1,z]];
+   case 3:return [[x+.49,3.85,z+4.03],[x*.699,4.793,z]];
+   case 4:return [[x+1.017,4.211,z+3.527],[x,5.164,z]];
+   case 6:return id==='gate'?[[6.73,3.254,9.46],[6.41,3,3.734]]:[[.63,3.123,z+6.37],[0,3.097,z-.3]];
+   case 7:return [[x+1.63,3.986,z+4.422],[x,5.47,z+.802]];
+   default:return null
+  }
+ }
+ function showFinished(i,[a,b]){
+  const s=detail={i,still:true,bench:false,playing:false,from:new V().fromArray(a),to:new V().fromArray(b),crop:{...crop},highlight:[]};
+  // Restore true materials for this close-up, preserving the overview selection.
+  for(const m of model.children){
+   if(m.material===Models.mat&&m.castShadow)continue;
+   s.highlight.push([m,m.material,m.castShadow]);m.material=Models.mat;m.castShadow=true
+  }
+  clearCrop();dissolve()
+ }
+
 // One fixed, independently timed study for each eligible trade. A study cannot
 // advance the main film, change the player's order or consume an inspection.
  const point=new V(),eye=new V();
@@ -4521,7 +4586,7 @@ const Stage=(()=>{
   15:[[.023,2.368,12.995],[0,2.319,10.71],.008,.446],
   16:[[1.205,1.731,15.42],[0,1.206,10.5],.015,1]
  };
- function planFor(i){
+ function tradeView(i){
   if(i==null||i<0)return null;
   if(id==='duomo')return detailPlan[i]||null;
   if(id==='par'){
@@ -4560,9 +4625,9 @@ const Stage=(()=>{
    if(busy||auto)return -1;
    return marked>=0?marked:(installedParts.at(-1)??-1)
   }
-  if(mode!=='view'&&mode!=='won')return -1;
+  if(!onDisplay())return -1;
   if(marked>=0)return marked;
-  return id==='duomo'?9:id==='par'||id==='jin'?10:9
+  return featuredPart[id]??-1
  }
  function navUpdate(){
   const b=$('shotJump'),which=chosenPart(),open=!!detail;
@@ -4577,7 +4642,7 @@ const Stage=(()=>{
   parent.classList.toggle('studying',open);parent.classList.toggle('magnified',scanned);
   parent.classList.toggle('atWork',mode==='build'&&(busy||auto));
 
-  if(open)$('studyCaption').textContent=partName(detail.i);
+  $('studyCaption').textContent=open?partName(detail.i):'';
   $('pace').hidden=$('filmPause').hidden
  }
  function clearCrop(){crop.x=0;crop.y=0;crop.z=1;if(camera?.view?.enabled)camera.clearViewOffset();dirty=true}
@@ -4594,7 +4659,7 @@ const Stage=(()=>{
    // Reframe for a narrow screen by backing up along the same sightline.
    // Interior stations remain within the nave instead of crossing a wall.
    if(camera.aspect<.98){
-    const inside=id==='duomo'&&[2,3,7,9,13,14].includes(detail.i);
+    const inside=id==='duomo'&&[2,3,7,9,13,14].includes(detail.i)||detail.still&&(id==='qinian'&&[2,3].includes(detail.i)||id==='par'&&detail.i===4);
     if(!inside)eye.sub(point).multiplyScalar(min(1.32,.98/camera.aspect)).add(point)
    }
   }else{
@@ -4618,6 +4683,8 @@ const Stage=(()=>{
   if(detail){leaveStudy();return}
   const i=chosenPart(),plan=planFor(i);
   if(!plan||incident||animation&&!animation.film)return;
+  if(onDisplay()){showFinished(i,plan);return}
+  if(mode!=='build')return;
   const [a,b,lo,hi]=plan,bench=a==='workshop',film=animation?.film;
   const s=detail={i,lo,hi,bench,playing:true,elapsed:0,last:performance.now(),
    span:Math.max(4700,Math.min(14000,Math.round((hi-lo)*(film?.duration||17200)))),
@@ -4659,6 +4726,10 @@ const Stage=(()=>{
  function leaveStudy(){
   if(!detail)return false;
   const s=detail;
+  if(s.still){
+   for(const [m,mat,cast] of s.highlight){m.material=mat;m.castShadow=cast}
+   Object.assign(crop,s.crop);detail=null;dissolve();return true
+  }
   if(s.shared&&animation?.film===s.film){
    s.film.seek(s.position/animation.duration);
    animation.last=performance.now()
@@ -4676,7 +4747,7 @@ const Stage=(()=>{
   requestAnimationFrame(frame);
   if(!live||document.hidden)return;
   if($('dialog').open){if(animation)animation.last=t;if(detail)detail.last=t;return}
-  if(detail)previewTick(t);else tick(t);
+  if(!detail)tick(t);else if(!detail.still)previewTick(t);
   if(!dirty)return;
   dirty=false;orient();renderer.render(scene,camera)
  }
@@ -5881,7 +5952,7 @@ function openRecord(){
 function openHelp(){
  const tips=[
  L('拖动环视，滚轮或双指对准细节缩放。放大后拖动平移，双击可放大或还原。','Drag to orbit. Zoom at the pointer or pinch, then drag to pan. Double-tap to zoom or reset.','ドラッグで回転。ホイールやピンチで拡大し、ドラッグで移動。ダブルタップで拡大・解除。','Arrastra para girar. Usa la rueda o dos dedos para ampliar y desplázate al arrastrar. Dos toques para ampliar o restablecer.'),
- L('施工默认全景。点「看近景」单独看一段工艺，点「回全景」从原进度继续。完工后可在「建筑构件」中选择要看的部位。','Construction stays in the overview. Choose Detail for one study and Overview to return to the same moment. Select a part in Components after construction.','全景で工事を見ます。「近景」で一つの工程を観察し、「全景へ」で元の時点に戻ります。完成後に部材を選べます。','La vista general muestra toda la obra. Detalle abre un fragmento. Vista general vuelve al mismo momento. Elige un elemento al terminar.'),
+ L('施工默认全景。点「看近景」单独看一段工艺，点「回全景」从原进度继续。完工后可在「建筑构件」中选一处，点「看近景」欣赏细节。','Construction stays in the overview. Choose Detail for one study and Overview to return to the same moment. In a finished building, choose a part in Components to see it in place.','全景で工事を見ます。「近景」で一つの工程を観察し、「全景へ」で元の時点に戻ります。完成後は部材を選ぶと、その仕上がりを確認できます。','La vista general muestra toda la obra. Detalle abre un fragmento. Vista general vuelve al mismo momento. Al terminar, elige un elemento para verlo en su lugar.'),
  L('一键拆除后，自选顺序搭建。每局按钮都会打乱。脚手架能临时承重，迟装支撑可能留下偏移。','Dismantle and build in any order. Parts shuffle each round. Scaffolding supports loose parts, but late supports may leave them misaligned.','全て解体し、好きな順に組み立てます。毎回部材が並び替わります。足場は一時的な支えで、後から柱を補ってもずれが残ります。','Desmonta y construye en el orden que quieras. Las piezas se mezclan en cada partida. Los andamios sostienen temporalmente las piezas, pero pueden quedar desajustes.'),
  L('完工后自动撤架。若建筑偏斜，可观察一年模拟或失稳倒计时。选择顺序实验可比较结果。寿命与坍塌属于课堂模拟，不能用于工程评估。首页为艺术想象图。','Scaffolding comes down automatically. Watch the one-year simulation or countdown. Compare sequences in Trials. Scores and damage are classroom simulations, unsuitable for structural assessment. The opening landscapes are illustrations.','完成後に足場を外します。1年の推移や倒壊までの時間を観察し、順序実験で比較しましょう。寿命と倒壊は授業用の仮想結果で、構造評価には使えません。表紙はイメージです。','Los andamios se retiran al terminar. Observa un año simulado o la cuenta atrás. Compara secuencias en Ensayos. Los resultados son didácticos y no sirven para cálculos estructurales. La portada es una ilustración.')
  ];
